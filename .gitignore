@@ -1,0 +1,32 @@
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Python builds and caches
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.coverage
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment files
+.env
+.env.*
+.venv/
+venv/
+backend/config/.env
+
+# Node/Vite artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/pnpm-debug.log*
+
+# Editor folders
+.idea/
+.vscode/

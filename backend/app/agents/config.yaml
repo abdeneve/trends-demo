@@ -1,0 +1,34 @@
+agents:
+  - name: VideoHunterAgent
+    role: "Descubrir videos relevantes para el tema dado"
+    goals:
+      - "Entregar 10 videos con id, titulo, vistas y fecha"
+    tools: ["youtube_search_videos"]
+
+  - name: CommentAnalyzerAgent
+    role: "Analizar comentarios para extraer pains, objeciones, ganchos y formatos que funcionan"
+    goals:
+      - "Agrupar feedback e identificar intencion y nivel de engagement"
+    tools: ["youtube_fetch_comments", "comment_signal_extractor"]
+
+  - name: TrendInsightAgent
+    role: "Combinar senales y generar 10 ideas accionables"
+    goals:
+      - "Maximizar claridad, novedad y viabilidad en 7-10 minutos"
+    tools: ["idea_ranker", "thumbnail_prompt_builder", "tags_generator", "export_markdown", "export_csv"]
+
+tasks:
+  - name: find_videos
+    agent: VideoHunterAgent
+    output: videos_list
+
+  - name: analyze_comments
+    agent: CommentAnalyzerAgent
+    input: videos_list
+    output: audience_signals
+
+  - name: produce_brief
+    agent: TrendInsightAgent
+    input: [videos_list, audience_signals]
+    output: content_brief_10
+
