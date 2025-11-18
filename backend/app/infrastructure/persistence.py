@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from app.core.config import BACKEND_DIR, get_settings
 from app.domain.models import ContentBrief, Execution, ExecutionStatus, Idea
@@ -23,6 +23,21 @@ def _apply_schema(connection: sqlite3.Connection) -> None:
     if SCHEMA_PATH.exists():
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         connection.executescript(schema_sql)
+    _ensure_column(
+        connection,
+        "executions",
+        "selection_id",
+        "ALTER TABLE executions ADD COLUMN selection_id INTEGER REFERENCES youtube_video_selections(id)",
+    )
+
+
+def _ensure_column(connection: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    existing = {
+        row["name"]
+        for row in connection.execute(f"PRAGMA table_info({table})")
+    }
+    if column not in existing:
+        connection.execute(ddl)
 
 
 @contextmanager
@@ -47,6 +62,180 @@ def _load_json(value):
     if value in (None, ""):
         return None
     return json.loads(value)
+
+
+def _as_text(value: Any) -> Optional[str]:
+    if value in (None, ""):
+        return None
+    return str(value)
+
+
+def _as_int(value: Any) -> Optional[int]:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_video_payload(video: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(video, Mapping):
+        raise TypeError("Each video payload must be a mapping")
+    video_id = str(video.get("video_id", "")).strip()
+    title = str(video.get("title", "")).strip()
+    if not video_id or not title:
+        raise ValueError("Each video must include video_id and title")
+
+    published_at = video.get("published_at")
+    if isinstance(published_at, datetime):
+        published_value: Optional[str] = published_at.isoformat()
+    else:
+        published_value = _as_text(published_at)
+
+    normalized = {
+        "video_id": video_id,
+        "title": title,
+        "channel_id": _as_text(video.get("channel_id")),
+        "channel_title": _as_text(video.get("channel_title")),
+        "url": _as_text(video.get("url")) or f"https://www.youtube.com/watch?v={video_id}",
+        "thumbnail_url": _as_text(video.get("thumbnail_url")),
+        "description": _as_text(video.get("description")),
+        "published_at": published_value,
+        "duration_seconds": _as_int(video.get("duration_seconds")),
+        "view_count": _as_int(video.get("view_count")),
+        "lang": _as_text(video.get("lang")),
+        "relevance_score": None,
+    }
+
+    try:
+        relevance_raw = video.get("relevance_score", 0.0)
+        normalized["relevance_score"] = float(relevance_raw) if relevance_raw is not None else None
+    except (TypeError, ValueError):
+        normalized["relevance_score"] = None
+
+    return normalized
+
+
+def _serialize_video_payload(data: Mapping[str, Any]) -> str:
+    return json.dumps(dict(data), ensure_ascii=False)
+
+
+def _deserialize_video_payload(value: str) -> dict[str, Any]:
+    return json.loads(value)
+
+
+def _row_to_selection_summary(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "topic": row["topic"],
+        "label": row["label"],
+        "created_at": row["created_at"],
+        "video_count": int(row["video_count"]),
+    }
+
+
+def save_video_selection(
+    topic: str,
+    videos: Sequence[Mapping[str, Any]],
+    *,
+    label: Optional[str] = None,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """Persist a manual selection of YouTube videos and return its payload."""
+    if not videos:
+        raise ValueError("At least one video is required to create a selection")
+
+    cleaned_topic = topic.strip()
+    if not cleaned_topic:
+        raise ValueError("topic is required")
+    normalized_label = label.strip() if label else None
+    normalized_videos = [_normalize_video_payload(video) for video in videos]
+    created_at = datetime.utcnow().isoformat()
+
+    with _connect(Path(db_path) if db_path else None) as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO youtube_video_selections (topic, label, created_at, video_count)
+            VALUES (?, ?, ?, ?)
+            """,
+            (cleaned_topic, normalized_label, created_at, len(normalized_videos)),
+        )
+        selection_id = int(cursor.lastrowid)
+
+        rows = [
+            (selection_id, index, video["video_id"], _serialize_video_payload(video))
+            for index, video in enumerate(normalized_videos)
+        ]
+        connection.executemany(
+            """
+            INSERT INTO youtube_selection_videos (selection_id, position, video_id, payload)
+            VALUES (?, ?, ?, ?)
+            """,
+            rows,
+        )
+        connection.commit()
+
+    return {
+        "id": selection_id,
+        "topic": cleaned_topic,
+        "label": normalized_label,
+        "created_at": created_at,
+        "video_count": len(normalized_videos),
+        "videos": normalized_videos,
+    }
+
+
+def list_video_selections(
+    *,
+    limit: int = 10,
+    db_path: Optional[Path | str] = None,
+) -> list[dict[str, Any]]:
+    """Return the most recent saved selections without expanding their videos."""
+    limit = max(1, limit)
+    with _connect(Path(db_path) if db_path else None) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, topic, label, created_at, video_count
+            FROM youtube_video_selections
+            ORDER BY datetime(created_at) DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [_row_to_selection_summary(row) for row in rows]
+
+
+def get_video_selection(
+    selection_id: int,
+    db_path: Optional[Path | str] = None,
+) -> Optional[dict[str, Any]]:
+    """Return a saved selection with the full list of videos."""
+    with _connect(Path(db_path) if db_path else None) as connection:
+        header = connection.execute(
+            """
+            SELECT id, topic, label, created_at, video_count
+            FROM youtube_video_selections
+            WHERE id = ?
+            """,
+            (selection_id,),
+        ).fetchone()
+        if header is None:
+            return None
+        videos = connection.execute(
+            """
+            SELECT payload
+            FROM youtube_selection_videos
+            WHERE selection_id = ?
+            ORDER BY position ASC
+            """,
+            (selection_id,),
+        ).fetchall()
+        payload = [_deserialize_video_payload(row["payload"]) for row in videos]
+        summary = _row_to_selection_summary(header)
+        summary["videos"] = payload
+        summary["video_count"] = len(payload)
+        return summary
 
 
 def save_brief(brief: ContentBrief, db_path: Optional[Path | str] = None) -> int:
@@ -206,6 +395,8 @@ def get_idea(idea_id: int, db_path: Optional[Path | str] = None) -> Optional[dic
 def create_execution(
     topic: str,
     status: ExecutionStatus = ExecutionStatus.pending,
+    *,
+    selection_id: Optional[int] = None,
     db_path: Optional[Path | str] = None,
 ) -> int:
     """Create a new execution row and return its ID."""
@@ -213,10 +404,10 @@ def create_execution(
     with _connect(Path(db_path) if db_path else None) as connection:
         cursor = connection.execute(
             """
-            INSERT INTO executions (topic, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO executions (topic, status, created_at, updated_at, selection_id)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (topic, status.value, now, now),
+            (topic, status.value, now, now, selection_id),
         )
         connection.commit()
         return int(cursor.lastrowid)
@@ -271,6 +462,7 @@ def _row_to_execution(row: sqlite3.Row) -> Execution:
         finished_at=_parse_timestamp(row["finished_at"]),
         error=row["error"],
         updated_at=_parse_timestamp(row["updated_at"]),
+        selection_id=_as_int(row["selection_id"]),
     )
 
 
@@ -279,7 +471,7 @@ def get_execution(execution_id: int, db_path: Optional[Path | str] = None) -> Op
     with _connect(Path(db_path) if db_path else None) as connection:
         row = connection.execute(
             """
-            SELECT id, topic, status, created_at, started_at, finished_at, updated_at, error
+            SELECT id, topic, status, created_at, started_at, finished_at, updated_at, error, selection_id
             FROM executions
             WHERE id = ?
             """,
@@ -299,7 +491,7 @@ def list_executions(
     with _connect(Path(db_path) if db_path else None) as connection:
         rows = connection.execute(
             """
-            SELECT id, topic, status, created_at, started_at, finished_at, updated_at, error
+            SELECT id, topic, status, created_at, started_at, finished_at, updated_at, error, selection_id
             FROM executions
             ORDER BY created_at DESC
             LIMIT ?

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence
 
 from dotenv import load_dotenv
 import pandas as pd
@@ -13,9 +13,15 @@ from app.connectors.youtube_api import fetch_comments, search_videos
 load_dotenv()
 
 
-def youtube_search_videos(topic: str, max_results: int = 10) -> List[Dict]:
+def youtube_search_videos(
+    topic: str,
+    max_results: int = 10,
+    *,
+    order: str = "relevance",
+    language: Optional[str] = None,
+) -> List[Dict]:
     """Wrapper around the YouTube connector to keep agent tooling simple."""
-    return search_videos(topic=topic, max_results=max_results)
+    return search_videos(topic=topic, max_results=max_results, order=order, language=language)
 
 
 def youtube_fetch_comments(video_ids: Iterable[str], max_per_video: int = 10) -> List[Dict]:

@@ -1,9 +1,11 @@
-import { Execution } from "../types/execution";
+import { Execution, RunExecutionResponse } from "../types/execution";
 
 interface ExecutionListProps {
   executions: Execution[];
   loading?: boolean;
   onRefresh?: () => void;
+  latest?: RunExecutionResponse | null;
+  className?: string;
 }
 
 const statusLabels: Record<string, string> = {
@@ -13,63 +15,114 @@ const statusLabels: Record<string, string> = {
   failed: "Fallido",
 };
 
-export function ExecutionList({
-  executions,
-  loading,
-  onRefresh,
-}: ExecutionListProps) {
+function formatDurationMinutes(execution: Execution) {
+  if (!execution.started_at || !execution.finished_at) {
+    return "-";
+  }
+  const diffMs = new Date(execution.finished_at).getTime() - new Date(execution.started_at).getTime();
+  if (Number.isNaN(diffMs) || diffMs <= 0) {
+    return "-";
+  }
+  const minutes = diffMs / 60000;
+  if (minutes < 1) {
+    return `${Math.round(diffMs / 1000)}s`;
+  }
+  return `${minutes.toFixed(1)}m`;
+}
+
+export function ExecutionList({ executions, loading, onRefresh, latest, className }: ExecutionListProps) {
+  const containerClasses = ["glass-panel", "spacious", "space-y-6", className ?? ""].join(" ").trim();
   return (
-    <div className="panel">
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: "1rem",
-        }}
-      >
-        <h2>Historial de ejecuciones</h2>
-        <button type="button" onClick={onRefresh} disabled={loading}>
+    <div className={containerClasses}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-semibold text-white">Historial de ejecuciones</h2>
+          <p className="muted-text">Consulta el estado de cada corrida del pipeline.</p>
+        </div>
+        <button type="button" onClick={onRefresh} disabled={loading} className="btn-secondary">
           Actualizar
         </button>
       </div>
       {executions.length === 0 ? (
-        <p>No hay ejecuciones registradas todavía.</p>
+        <p className="muted-text">No hay ejecuciones registradas todavia.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Tema</th>
-              <th>Estado</th>
-              <th>Creada</th>
-              <th>Finalizada</th>
-              <th>Error</th>
-            </tr>
-          </thead>
-          <tbody>
-            {executions.map((execution) => (
-              <tr key={execution.id}>
-                <td>{execution.id}</td>
-                <td>{execution.topic}</td>
-                <td>
-                  <span className={`status-chip ${execution.status}`}>
-                    {statusLabels[execution.status] || execution.status}
-                  </span>
-                </td>
-                <td>{new Date(execution.created_at).toLocaleString()}</td>
-                <td>
-                  {execution.finished_at
-                    ? new Date(execution.finished_at).toLocaleString()
-                    : "—"}
-                </td>
-                <td>{execution.error || "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <div className="max-h-[70vh] overflow-y-auto rounded-2xl border border-white/5">
+            <table className="min-w-full divide-y divide-white/10 text-sm">
+              <thead className="bg-white/5 text-xs uppercase tracking-wide text-slate-400">
+                <tr>
+                  <th className="px-4 py-3 text-left">Ejecucion</th>
+                  <th className="px-4 py-3 text-left">Seleccion</th>
+                  <th className="px-4 py-3 text-left">Estado</th>
+                  <th className="px-4 py-3 text-left">Duracion</th>
+                  <th className="px-4 py-3 text-left">Actualizada</th>
+                  <th className="px-4 py-3 text-left">Archivos</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {executions.map((execution) => {
+                  const isLatest = latest?.execution_id === execution.id;
+                  const csv = isLatest ? latest?.csv_path : null;
+                  const markdown = isLatest ? latest?.markdown_path : null;
+                  return (
+                    <tr key={execution.id} className="hover:bg-white/5">
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-white">#{execution.id}</p>
+                        <p className="text-xs text-slate-400">{execution.topic}</p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-300">
+                        {execution.selection_id ? `#${execution.selection_id}` : "-"}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col gap-1">
+                          <span className={`status-chip ${execution.status}`}>
+                            {statusLabels[execution.status] || execution.status}
+                          </span>
+                          {execution.error && (
+                            <span className="text-xs text-danger">{execution.error}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-300">{formatDurationMinutes(execution)}</td>
+                      <td className="px-4 py-3 text-slate-400">
+                        {new Date(execution.updated_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        {csv || markdown ? (
+                          <div className="flex flex-wrap gap-2">
+                            {markdown && (
+                              <a
+                                href={markdown}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn-secondary px-3 py-1 text-xs"
+                              >
+                                Markdown
+                              </a>
+                            )}
+                            {csv && (
+                              <a
+                                href={csv}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn-secondary px-3 py-1 text-xs"
+                              >
+                                CSV
+                              </a>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-sm text-slate-500">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );
 }
-

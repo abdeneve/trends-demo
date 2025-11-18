@@ -39,10 +39,12 @@ export interface Execution {
   started_at?: string | null;
   finished_at?: string | null;
   error?: string | null;
+  selection_id?: number | null;
 }
 
 export interface RunExecutionRequest {
   topic: string;
+  selection_id: number;
   max_results?: number;
   comments_per_video?: number;
   export?: boolean;
@@ -54,5 +56,6 @@ export interface RunExecutionResponse {
   brief: Brief;
   markdown_path?: string | null;
   csv_path?: string | null;
+  selection_id?: number | null;
 }
 

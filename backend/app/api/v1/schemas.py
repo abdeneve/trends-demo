@@ -13,6 +13,7 @@ class RunExecutionRequest(BaseModel):
     max_results: int = Field(default=5, ge=1, le=50)
     comments_per_video: int = Field(default=5, ge=1, le=50)
     export: bool = Field(default=True)
+    selection_id: int = Field(..., ge=1)
 
 
 class BriefResponse(BaseModel):
@@ -29,6 +30,40 @@ class RunExecutionResponse(BaseModel):
     brief: BriefResponse
     markdown_path: Optional[str] = None
     csv_path: Optional[str] = None
+    selection_id: Optional[int] = None
+
+
+class YouTubeVideoDTO(BaseModel):
+    video_id: str
+    title: str
+    channel_id: Optional[str] = None
+    channel_title: Optional[str] = None
+    url: str
+    thumbnail_url: Optional[str] = None
+    description: Optional[str] = None
+    view_count: Optional[int] = Field(default=None, ge=0)
+    published_at: Optional[datetime] = None
+    duration_seconds: Optional[int] = Field(default=None, ge=0)
+    lang: Optional[str] = None
+    relevance_score: Optional[float] = None
+
+
+class VideoSelectionSummary(BaseModel):
+    id: int
+    topic: str
+    label: Optional[str] = None
+    created_at: datetime
+    video_count: int
+
+
+class VideoSelectionResponse(VideoSelectionSummary):
+    videos: list[YouTubeVideoDTO]
+
+
+class CreateVideoSelectionRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=200)
+    label: Optional[str] = Field(default=None, max_length=120)
+    videos: list[YouTubeVideoDTO] = Field(min_length=1, max_length=50)
 
 
 class IdeaSummary(BaseModel):
@@ -61,6 +96,7 @@ class ExecutionResponse(BaseModel):
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = None
+    selection_id: Optional[int] = None
 
     @classmethod
     def from_domain(cls, execution: Execution) -> "ExecutionResponse":
@@ -73,4 +109,5 @@ class ExecutionResponse(BaseModel):
             started_at=execution.started_at,
             finished_at=execution.finished_at,
             error=execution.error,
+            selection_id=execution.selection_id,
         )

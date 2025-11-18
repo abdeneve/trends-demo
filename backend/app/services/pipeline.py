@@ -13,7 +13,6 @@ from app.agents.tools import (
     export_markdown,
     idea_ranker,
     youtube_fetch_comments,
-    youtube_search_videos,
 )
 from app.domain.models import ExecutionStatus
 from app.infrastructure import persistence
@@ -22,9 +21,10 @@ from app.infrastructure import persistence
 @dataclass(slots=True)
 class PipelineParameters:
     topic: str
-    max_results: int = 5
     comments_per_video: int = 5
     export: bool = True
+    videos_override: Optional[list[dict]] = None
+    selection_id: Optional[int] = None
 
 
 @dataclass(slots=True)
@@ -34,6 +34,7 @@ class PipelineResult:
     brief_id: int
     markdown_path: Optional[Path]
     csv_path: Optional[Path]
+    selection_id: Optional[int] = None
 
 
 def _persist_results(brief: ContentBrief, ideas: list[Idea]) -> int:
@@ -44,11 +45,19 @@ def _persist_results(brief: ContentBrief, ideas: list[Idea]) -> int:
 
 def run_pipeline(params: PipelineParameters, execution_id: Optional[int] = None) -> PipelineResult:
     """Execute the trends pipeline and persist outputs."""
-    execution_id = execution_id or persistence.create_execution(params.topic, ExecutionStatus.pending)
+    execution_id = execution_id or persistence.create_execution(
+        params.topic,
+        ExecutionStatus.pending,
+        selection_id=params.selection_id,
+    )
     persistence.update_execution_status(execution_id, ExecutionStatus.running, mark_started=True)
 
     try:
-        videos = youtube_search_videos(params.topic, max_results=params.max_results)
+        if params.videos_override is None:
+            raise ValueError("videos_override is required when running the pipeline")
+        videos = list(params.videos_override)
+        if not videos:
+            raise ValueError("videos_override must include at least one video")
         video_ids = [video["video_id"] for video in videos]
 
         comments = youtube_fetch_comments(video_ids, max_per_video=params.comments_per_video)
@@ -92,6 +101,7 @@ def run_pipeline(params: PipelineParameters, execution_id: Optional[int] = None)
             brief_id=brief_id,
             markdown_path=Path(markdown_path) if markdown_path else None,
             csv_path=Path(csv_path) if csv_path else None,
+            selection_id=params.selection_id,
         )
     except Exception as exc:
         persistence.update_execution_status(
