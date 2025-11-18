@@ -29,6 +29,7 @@ class Execution(BaseModel):
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = None
+    selection_id: Optional[int] = None
 
 
 __all__ = [

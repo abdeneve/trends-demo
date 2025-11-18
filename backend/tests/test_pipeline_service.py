@@ -37,10 +37,10 @@ def test_run_pipeline_success(monkeypatch, tmp_path: Path, temp_db: Path):
     from app.services import pipeline as pipeline_module
     from app.infrastructure import persistence
 
-    def fake_search(topic: str, max_results: int) -> List[Dict[str, Any]]:
-        return [{"video_id": "vid1", "title": "Video 1"}]
+    override_videos = [{"video_id": "vid1", "title": "Video 1"}]
 
     def fake_comments(video_ids: Iterable[str], max_per_video: int) -> List[Dict[str, Any]]:
+        assert list(video_ids) == ["vid1"]
         return [{"video_id": "vid1", "text": "ten minute tutorial"}]
 
     def fake_signals(comments: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -65,14 +65,19 @@ def test_run_pipeline_success(monkeypatch, tmp_path: Path, temp_db: Path):
         path.write_text("ideas", encoding="utf-8")
         return path
 
-    monkeypatch.setattr(pipeline_module, "youtube_search_videos", fake_search)
     monkeypatch.setattr(pipeline_module, "youtube_fetch_comments", fake_comments)
     monkeypatch.setattr(pipeline_module, "comment_signal_extractor", fake_signals)
     monkeypatch.setattr(pipeline_module, "generate_ideas", fake_generate)
     monkeypatch.setattr(pipeline_module, "export_markdown", fake_export_markdown)
     monkeypatch.setattr(pipeline_module, "export_csv", fake_export_csv)
 
-    params = PipelineParameters(topic="AI Agents", max_results=1, comments_per_video=1, export=True)
+    params = PipelineParameters(
+        topic="AI Agents",
+        comments_per_video=1,
+        export=True,
+        videos_override=override_videos,
+        selection_id=3,
+    )
     result = run_pipeline(params)
 
     assert result.brief.topic == "AI Agents"
@@ -81,6 +86,7 @@ def test_run_pipeline_success(monkeypatch, tmp_path: Path, temp_db: Path):
 
     execution = persistence.get_execution(result.execution_id)
     assert execution is not None
+    assert execution.selection_id == 3
     assert execution.status == ExecutionStatus.completed
     assert execution.started_at is not None
     assert execution.finished_at is not None
@@ -90,10 +96,10 @@ def test_run_pipeline_failure_marks_execution(monkeypatch, temp_db: Path):
     from app.services import pipeline as pipeline_module
     from app.infrastructure import persistence
 
-    def fake_search(topic: str, max_results: int):
-        return [{"video_id": "vid1", "title": "Video 1"}]
+    override_videos = [{"video_id": "vid1", "title": "Video 1"}]
 
     def fake_comments(video_ids: Iterable[str], max_per_video: int):
+        assert list(video_ids) == ["vid1"]
         return []
 
     def fake_signals(comments):
@@ -102,12 +108,11 @@ def test_run_pipeline_failure_marks_execution(monkeypatch, temp_db: Path):
     def fake_generate(topic: str, videos, signals):
         return [{"title": "bad"}]
 
-    monkeypatch.setattr(pipeline_module, "youtube_search_videos", fake_search)
     monkeypatch.setattr(pipeline_module, "youtube_fetch_comments", fake_comments)
     monkeypatch.setattr(pipeline_module, "comment_signal_extractor", fake_signals)
     monkeypatch.setattr(pipeline_module, "generate_ideas", fake_generate)
 
-    params = PipelineParameters(topic="Failure case", export=False)
+    params = PipelineParameters(topic="Failure case", export=False, videos_override=override_videos)
 
     with pytest.raises(RuntimeError):
         run_pipeline(params)
@@ -115,3 +120,25 @@ def test_run_pipeline_failure_marks_execution(monkeypatch, temp_db: Path):
     execution = persistence.list_executions(limit=1)[0]
     assert execution.status == ExecutionStatus.failed
     assert execution.error is not None
+
+
+def test_run_pipeline_requires_videos_override(temp_db: Path):
+    from app.infrastructure import persistence
+
+    params = PipelineParameters(topic="Manual only", export=False)
+    with pytest.raises(ValueError):
+        run_pipeline(params)
+
+    execution = persistence.list_executions(limit=1)[0]
+    assert execution.status == ExecutionStatus.failed
+
+
+def test_run_pipeline_rejects_empty_override(temp_db: Path):
+    from app.infrastructure import persistence
+
+    params = PipelineParameters(topic="Manual only", export=False, videos_override=[])
+    with pytest.raises(ValueError):
+        run_pipeline(params)
+
+    execution = persistence.list_executions(limit=1)[0]
+    assert execution.status == ExecutionStatus.failed

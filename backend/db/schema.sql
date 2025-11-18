@@ -29,6 +29,25 @@ CREATE TABLE IF NOT EXISTS ideas (
     production_time_minutes INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS youtube_video_selections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic TEXT NOT NULL,
+    label TEXT,
+    created_at TEXT NOT NULL,
+    video_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS youtube_selection_videos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    selection_id INTEGER NOT NULL REFERENCES youtube_video_selections(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    video_id TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_selection_videos_order
+ON youtube_selection_videos(selection_id, position);
+
 CREATE TABLE IF NOT EXISTS executions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     topic TEXT NOT NULL,
@@ -37,6 +56,7 @@ CREATE TABLE IF NOT EXISTS executions (
     updated_at TEXT NOT NULL,
     started_at TEXT,
     finished_at TEXT,
-    error TEXT
+    error TEXT,
+    selection_id INTEGER REFERENCES youtube_video_selections(id)
 );
 
